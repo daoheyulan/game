@@ -1,0 +1,1059 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>✨ 星空守护者 - 躲避掉落物</title>
+    <style>
+        :root {
+            --bg: #020218;
+            --surface: #0a0a30;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: var(--bg);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+            font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-touch-callout: none;
+            touch-action: manipulation;
+        }
+
+        body::before {
+            content: '';
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 80vw;
+            height: 80vh;
+            background: radial-gradient(ellipse at center,
+                    rgba(40, 60, 180, 0.12) 0%,
+                    rgba(20, 30, 100, 0.05) 30%,
+                    transparent 70%);
+            pointer-events: none;
+            z-index: 0;
+            animation: nebulaPulse 8s ease-in-out infinite;
+        }
+
+        @keyframes nebulaPulse {
+            0%, 100% { opacity: 0.7; transform: translate(-50%, -50%) scale(1); }
+            50% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); }
+        }
+
+        .game-wrapper {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .game-title {
+            color: #c8d6ff;
+            font-size: clamp(1.2rem, 3vw, 1.6rem);
+            font-weight: 300;
+            letter-spacing: 0.15em;
+            text-align: center;
+            text-shadow: 0 0 30px rgba(140, 170, 255, 0.5), 0 0 60px rgba(100, 140, 255, 0.25);
+            pointer-events: none;
+        }
+
+        .game-title .icon {
+            font-size: 1.3em;
+            display: inline-block;
+            animation: starBounce 1.5s ease-in-out infinite;
+        }
+
+        @keyframes starBounce {
+            0%, 100% { transform: translateY(0); }
+            40% { transform: translateY(-8px); }
+            60% { transform: translateY(-3px); }
+        }
+
+        canvas {
+            display: block;
+            border-radius: 20px;
+            box-shadow: 0 0 40px rgba(60, 90, 200, 0.35), 0 0 80px rgba(40, 60, 160, 0.2), 0 0 140px rgba(20, 30, 100, 0.15), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+            max-width: 95vw;
+            max-height: 82vh;
+            cursor: pointer;
+            transition: box-shadow 0.4s ease;
+            touch-action: none;
+        }
+
+        canvas:active {
+            box-shadow: 0 0 55px rgba(80, 120, 240, 0.5), 0 0 100px rgba(50, 80, 200, 0.3), 0 0 170px rgba(30, 40, 130, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+        }
+
+        .hint-text {
+            color: rgba(180, 200, 240, 0.7);
+            font-size: 0.85rem;
+            letter-spacing: 0.08em;
+            text-align: center;
+            pointer-events: none;
+            animation: hintFade 3s ease-in-out infinite;
+        }
+
+        @keyframes hintFade {
+            0%, 100% { opacity: 0.45; }
+            50% { opacity: 0.85; }
+        }
+
+        @media (max-width: 600px) {
+            .mobile-hint { display: block; }
+            .desktop-hint { display: none; }
+            canvas {
+                border-radius: 14px;
+                max-width: 94vw;
+                max-height: 75vh;
+            }
+        }
+
+        @media (min-width: 601px) {
+            .desktop-hint { display: block; }
+            .mobile-hint { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="game-wrapper">
+        <div class="game-title">
+            <span class="icon">✦</span> 星空守护者 <span class="icon" style="animation-delay: 0.75s;">✦</span>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+        <div class="hint-text desktop-hint">⌨️ 使用 ← → 方向键 或 A / D 键移动方块 | 空格键重新开始</div>
+        <div class="hint-text mobile-hint">👆 在画面上滑动手指来移动方块 | 点击画面重新开始</div>
+    </div>
+
+    <script>
+        (function() {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+
+            // 画布尺寸设置
+            const GAME_WIDTH = 500;
+            const GAME_HEIGHT = 700;
+            canvas.width = GAME_WIDTH;
+            canvas.height = GAME_HEIGHT;
+
+            function resizeCanvas() {
+                const maxWidth = Math.min(window.innerWidth * 0.94, 500);
+                const maxHeight = Math.min(window.innerHeight * 0.82, 700);
+                const scale = Math.min(maxWidth / GAME_WIDTH, maxHeight / GAME_HEIGHT);
+                canvas.style.width = GAME_WIDTH * scale + 'px';
+                canvas.style.height = GAME_HEIGHT * scale + 'px';
+            }
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+            window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 200));
+
+            // 音效系统
+            let audioContext = null;
+
+            function initAudio() {
+                if (!audioContext) {
+                    try {
+                        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    } catch (e) {
+                        audioContext = null;
+                    }
+                }
+                if (audioContext && audioContext.state === 'suspended') {
+                    audioContext.resume();
+                }
+            }
+
+            function playBeep(frequency, duration, type = 'sine', volume = 0.12) {
+                if (!audioContext) return;
+                try {
+                    const now = audioContext.currentTime;
+                    const osc = audioContext.createOscillator();
+                    const gain = audioContext.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(frequency, now);
+                    osc.frequency.exponentialRampToValueAtTime(frequency * 0.5, now + duration);
+                    gain.gain.setValueAtTime(volume, now);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+                    osc.connect(gain);
+                    gain.connect(audioContext.destination);
+                    osc.start(now);
+                    osc.stop(now + duration);
+                } catch (e) {}
+            }
+
+            function sfxDodge() {
+                playBeep(900, 0.08, 'sine', 0.08);
+                setTimeout(() => playBeep(1300, 0.06, 'sine', 0.06), 40);
+            }
+
+            function sfxHit() {
+                playBeep(60, 0.35, 'sawtooth', 0.2);
+                setTimeout(() => playBeep(40, 0.25, 'triangle', 0.15), 60);
+            }
+
+            // 游戏状态
+            const STATE = { IDLE: 'idle', PLAYING: 'playing', GAMEOVER: 'gameover' };
+            let gameState = STATE.IDLE;
+            let score = 0;
+            let bestScore = parseInt(localStorage.getItem('starGuardianBest') || '0', 10);
+
+            // 星空背景
+            const stars = [];
+            const STAR_COUNT = 160;
+
+            function createStars() {
+                stars.length = 0;
+                for (let i = 0; i < STAR_COUNT; i++) {
+                    stars.push({
+                        x: Math.random() * GAME_WIDTH,
+                        y: Math.random() * GAME_HEIGHT,
+                        radius: Math.random() * 2.2 + 0.4,
+                        baseAlpha: Math.random() * 0.7 + 0.3,
+                        twinkleSpeed: Math.random() * 3 + 1.5,
+                        twinkleOffset: Math.random() * Math.PI * 2,
+                        hue: Math.random() < 0.15 ? 200 + Math.random() * 40 : 0,
+                    });
+                }
+                stars.sort((a, b) => b.radius - a.radius);
+            }
+            createStars();
+
+            const brightStars = [];
+            const BRIGHT_STAR_COUNT = 8;
+            for (let i = 0; i < BRIGHT_STAR_COUNT; i++) {
+                brightStars.push({
+                    x: Math.random() * GAME_WIDTH,
+                    y: Math.random() * GAME_HEIGHT * 0.7,
+                    radius: Math.random() * 1.8 + 1.2,
+                    pulseSpeed: Math.random() * 2 + 2,
+                    pulseOffset: Math.random() * Math.PI * 2,
+                });
+            }
+
+            // 玩家
+            const player = {
+                x: GAME_WIDTH / 2 - 25,
+                y: GAME_HEIGHT - 100,
+                width: 50,
+                height: 50,
+                baseWidth: 50,
+                baseHeight: 50,
+                speed: 420,
+                color: '#FFD740',
+                glowColor: '#FFE57F',
+                innerColor: '#FFC107',
+                history: [],
+                maxHistory: 4,
+                targetX: null,
+                shakeAmount: 0,
+                scale: 1,
+            };
+
+            function resetPlayer() {
+                player.x = GAME_WIDTH / 2 - player.baseWidth / 2;
+                player.y = GAME_HEIGHT - 100;
+                player.width = player.baseWidth;
+                player.height = player.baseHeight;
+                player.speed = 420;
+                player.history = [];
+                player.targetX = null;
+                player.shakeAmount = 0;
+                player.scale = 1;
+                for (let i = 0; i < player.maxHistory; i++) {
+                    player.history.push({ x: player.x + player.width / 2, y: player.y + player.height / 2 });
+                }
+            }
+            resetPlayer();
+
+            // 掉落物
+            const drops = [];
+            const DROP_COLORS = [
+                '#FF4444', '#FF5252', '#FF6D3A', '#FF8A3D',
+                '#FF3D5C', '#FF5C72', '#E040FB', '#FF4081',
+                '#FF6E40', '#F44336', '#FF1744', '#D500F9',
+            ];
+            const DROP_SHAPES = ['rect', 'circle', 'diamond', 'rect_round'];
+
+            function spawnDrop() {
+                const size = 28 + Math.random() * 30;
+                const shape = DROP_SHAPES[Math.floor(Math.random() * DROP_SHAPES.length)];
+                const color = DROP_COLORS[Math.floor(Math.random() * DROP_COLORS.length)];
+                const x = Math.random() * (GAME_WIDTH - size);
+                const hasHorizontalDrift = score > 15 && Math.random() < Math.min(0.45, (score - 15) / 80);
+                const driftSpeed = hasHorizontalDrift ? (Math.random() - 0.5) * 140 : 0;
+
+                drops.push({
+                    x: x,
+                    y: -size - Math.random() * 80,
+                    width: size,
+                    height: shape === 'circle' ? size : size * (0.7 + Math.random() * 0.6),
+                    size: size,
+                    speed: 160 + Math.random() * 40,
+                    color: color,
+                    shape: shape,
+                    rotation: Math.random() * Math.PI * 2,
+                    rotSpeed: (Math.random() - 0.5) * 3,
+                    driftSpeed: driftSpeed,
+                    hasGlow: Math.random() < 0.4,
+                });
+            }
+
+            // 粒子系统
+            const particles = [];
+            const MAX_PARTICLES = 120;
+
+            function spawnParticles(x, y, color, count, spread, lifeRange) {
+                const actualCount = Math.min(count, MAX_PARTICLES - particles.length);
+                for (let i = 0; i < actualCount; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = Math.random() * spread;
+                    const life = lifeRange[0] + Math.random() * (lifeRange[1] - lifeRange[0]);
+                    particles.push({
+                        x: x, y: y,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed - Math.random() * 80,
+                        life: life, maxLife: life,
+                        color: color,
+                        size: 1.5 + Math.random() * 3.5,
+                        gravity: 60 + Math.random() * 120,
+                    });
+                }
+                while (particles.length > MAX_PARTICLES) {
+                    particles.shift();
+                }
+            }
+
+            function spawnDodgeParticles(x, y, color) {
+                spawnParticles(x, y, color, 15, 180, [0.3, 0.8]);
+                spawnParticles(x, y, '#FFE57F', 8, 100, [0.2, 0.5]);
+            }
+
+            function spawnExplosionParticles(x, y) {
+                spawnParticles(x, y, '#FFD740', 40, 350, [0.4, 1.2]);
+                spawnParticles(x, y, '#FFFFFF', 25, 250, [0.3, 0.9]);
+                spawnParticles(x, y, '#FF5252', 20, 200, [0.5, 1.0]);
+                spawnParticles(x, y, '#FF8A3D', 15, 280, [0.3, 0.7]);
+            }
+
+            // 输入处理
+            const keys = {};
+            let touchActive = false;
+
+            window.addEventListener('keydown', (e) => {
+                keys[e.key] = true;
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'a' || e.key === 'd' ||
+                    e.key === 'A' || e.key === 'D') {
+                    e.preventDefault();
+                }
+                
+                // 空格键处理
+                if (e.key === ' ' || e.key === 'Spacebar') {
+                    e.preventDefault();
+                    if (gameState === STATE.GAMEOVER) {
+                        restartGame();
+                    } else if (gameState === STATE.IDLE) {
+                        startGame();
+                    }
+                }
+                
+                initAudio();
+                
+                // 在空闲状态下按方向键开始游戏
+                if (gameState === STATE.IDLE && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || 
+                    e.key === 'a' || e.key === 'd' || e.key === 'A' || e.key === 'D')) {
+                    startGame();
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                keys[e.key] = false;
+            });
+
+            // 触摸事件处理
+            canvas.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                initAudio();
+                
+                if (gameState === STATE.GAMEOVER) {
+                    restartGame();
+                    return;
+                }
+                
+                if (gameState === STATE.IDLE) {
+                    startGame();
+                }
+                
+                touchActive = true;
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = GAME_WIDTH / rect.width;
+                const touch = e.touches[0];
+                player.targetX = (touch.clientX - rect.left) * scaleX - player.width / 2;
+            }, { passive: false });
+
+            canvas.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                if (!touchActive || gameState !== STATE.PLAYING) return;
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = GAME_WIDTH / rect.width;
+                const touch = e.touches[0];
+                player.targetX = (touch.clientX - rect.left) * scaleX - player.width / 2;
+            }, { passive: false });
+
+            canvas.addEventListener('touchend', (e) => {
+                e.preventDefault();
+                touchActive = false;
+                player.targetX = null;
+            }, { passive: false });
+
+            canvas.addEventListener('touchcancel', () => {
+                touchActive = false;
+                player.targetX = null;
+            });
+
+            // 鼠标点击处理
+            canvas.addEventListener('click', (e) => {
+                initAudio();
+                if (gameState === STATE.GAMEOVER) {
+                    restartGame();
+                } else if (gameState === STATE.IDLE) {
+                    startGame();
+                }
+            });
+
+            // 游戏逻辑
+            let dropTimer = 0;
+            let dropInterval = 1.4;
+            let globalDropSpeedMultiplier = 1;
+            let gameTime = 0;
+            let screenShake = 0;
+            let comboCount = 0;
+            let comboTimer = 0;
+            const COMBO_WINDOW = 1.2;
+
+            function getDifficultyMultiplier() {
+                if (score < 10) return 1;
+                if (score < 25) return 1 + (score - 10) * 0.03;
+                if (score < 50) return 1.45 + (score - 25) * 0.02;
+                if (score < 90) return 1.95 + (score - 50) * 0.012;
+                return 2.43 + (score - 90) * 0.006;
+            }
+
+            function getDropInterval() {
+                const base = 1.4;
+                const reduction = Math.min(0.95, score * 0.008);
+                return Math.max(0.35, base - reduction);
+            }
+
+            function startGame() {
+                initAudio();
+                gameState = STATE.PLAYING;
+                score = 0;
+                gameTime = 0;
+                drops.length = 0;
+                particles.length = 0;
+                dropTimer = 0;
+                dropInterval = getDropInterval();
+                globalDropSpeedMultiplier = 1;
+                screenShake = 0;
+                comboCount = 0;
+                comboTimer = 0;
+                resetPlayer();
+                player.targetX = null;
+                touchActive = false;
+            }
+
+            function restartGame() {
+                startGame();
+            }
+
+            function gameOver() {
+                if (gameState !== STATE.PLAYING) return; // 防止重复触发
+                
+                gameState = STATE.GAMEOVER;
+                screenShake = 18;
+                player.shakeAmount = 14;
+                player.scale = 0.7;
+                
+                const cx = player.x + player.width / 2;
+                const cy = player.y + player.height / 2;
+                spawnExplosionParticles(cx, cy);
+                sfxHit();
+                
+                if (score > bestScore) {
+                    bestScore = score;
+                    try {
+                        localStorage.setItem('starGuardianBest', bestScore);
+                    } catch (e) {}
+                }
+                comboCount = 0;
+                comboTimer = 0;
+                player.targetX = null;
+                touchActive = false;
+            }
+
+            function updatePlayer(dt) {
+                if (gameState === STATE.GAMEOVER) {
+                    player.shakeAmount *= Math.pow(0.02, dt);
+                    if (player.shakeAmount < 0.3) player.shakeAmount = 0;
+                    player.scale += (1 - player.scale) * Math.min(dt * 8, 1);
+                    return;
+                }
+
+                if (gameState !== STATE.PLAYING) return;
+
+                let moveDir = 0;
+
+                if (touchActive && player.targetX !== null) {
+                    const targetX = Math.max(0, Math.min(GAME_WIDTH - player.width, player.targetX));
+                    const diff = targetX - player.x;
+                    const moveSpeed = player.speed * 1.3;
+                    if (Math.abs(diff) < moveSpeed * dt) {
+                        player.x = targetX;
+                    } else {
+                        player.x += Math.sign(diff) * moveSpeed * dt;
+                    }
+                } else {
+                    const leftPressed = keys['ArrowLeft'] || keys['a'] || keys['A'];
+                    const rightPressed = keys['ArrowRight'] || keys['d'] || keys['D'];
+                    if (leftPressed && !rightPressed) moveDir = -1;
+                    if (rightPressed && !leftPressed) moveDir = 1;
+                    player.x += moveDir * player.speed * dt;
+                }
+
+                player.x = Math.max(0, Math.min(GAME_WIDTH - player.width, player.x));
+
+                const cx = player.x + player.width / 2;
+                const cy = player.y + player.height / 2;
+                player.history.push({ x: cx, y: cy });
+                while (player.history.length > player.maxHistory) {
+                    player.history.shift();
+                }
+
+                if (player.shakeAmount > 0) {
+                    player.shakeAmount *= Math.pow(0.015, dt);
+                    if (player.shakeAmount < 0.2) player.shakeAmount = 0;
+                }
+            }
+
+            function updateDrops(dt) {
+                if (gameState === STATE.GAMEOVER) {
+                    for (const drop of drops) {
+                        drop.y += drop.speed * globalDropSpeedMultiplier * dt * 0.4;
+                        drop.rotation += drop.rotSpeed * dt * 0.3;
+                        drop.x += (drop.driftSpeed || 0) * dt * 0.3;
+                    }
+                    for (let i = drops.length - 1; i >= 0; i--) {
+                        if (drops[i].y > GAME_HEIGHT + 80) {
+                            drops.splice(i, 1);
+                        }
+                    }
+                    return;
+                }
+
+                if (gameState !== STATE.PLAYING) return;
+
+                globalDropSpeedMultiplier = getDifficultyMultiplier();
+                dropInterval = getDropInterval();
+
+                dropTimer += dt;
+                if (dropTimer >= dropInterval) {
+                    dropTimer -= dropInterval;
+                    spawnDrop();
+                    if (score > 40 && Math.random() < 0.25) {
+                        setTimeout(() => {
+                            if (gameState === STATE.PLAYING) spawnDrop();
+                        }, 150 + Math.random() * 300);
+                    }
+                }
+
+                for (const drop of drops) {
+                    const actualSpeed = drop.speed * globalDropSpeedMultiplier;
+                    drop.y += actualSpeed * dt;
+                    drop.rotation += drop.rotSpeed * dt;
+                    if (drop.driftSpeed) {
+                        drop.x += drop.driftSpeed * dt;
+                        if (drop.x < 0) {
+                            drop.x = 0;
+                            drop.driftSpeed = Math.abs(drop.driftSpeed);
+                        }
+                        if (drop.x + drop.width > GAME_WIDTH) {
+                            drop.x = GAME_WIDTH - drop.width;
+                            drop.driftSpeed = -Math.abs(drop.driftSpeed);
+                        }
+                    }
+                }
+
+                for (let i = drops.length - 1; i >= 0; i--) {
+                    const drop = drops[i];
+                    if (drop.y > GAME_HEIGHT + 20) {
+                        score++;
+                        comboCount++;
+                        comboTimer = COMBO_WINDOW;
+                        const cx = drop.x + drop.width / 2;
+                        const cy = GAME_HEIGHT;
+                        spawnDodgeParticles(cx, cy, drop.color);
+                        sfxDodge();
+                        drops.splice(i, 1);
+
+                        if (comboCount >= 5 && comboCount % 5 === 0) {
+                            spawnParticles(cx, cy, '#FFFFFF', 20, 200, [0.4, 0.9]);
+                        }
+                    }
+                }
+
+                if (comboTimer > 0) {
+                    comboTimer -= dt;
+                    if (comboTimer <= 0) {
+                        comboCount = 0;
+                        comboTimer = 0;
+                    }
+                }
+
+                // 碰撞检测
+                for (const drop of drops) {
+                    if (checkCollision(player, drop)) {
+                        gameOver();
+                        break;
+                    }
+                }
+            }
+
+            function checkCollision(playerObj, dropObj) {
+                const margin = 3;
+                const px = playerObj.x + margin;
+                const py = playerObj.y + margin;
+                const pw = playerObj.width - margin * 2;
+                const ph = playerObj.height - margin * 2;
+                const dx = dropObj.x;
+                const dy = dropObj.y;
+                const dw = dropObj.width;
+                const dh = dropObj.height;
+
+                return (
+                    px < dx + dw &&
+                    px + pw > dx &&
+                    py < dy + dh &&
+                    py + ph > dy
+                );
+            }
+
+            function updateParticles(dt) {
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.life -= dt;
+                    if (p.life <= 0) {
+                        particles.splice(i, 1);
+                        continue;
+                    }
+                    p.x += p.vx * dt;
+                    p.y += p.vy * dt;
+                    p.vy += p.gravity * dt;
+                    p.vx *= Math.pow(0.3, dt);
+                }
+            }
+
+            function updateScreenShake(dt) {
+                if (screenShake > 0) {
+                    screenShake *= Math.pow(0.04, dt);
+                    if (screenShake < 0.3) screenShake = 0;
+                }
+            }
+
+            function update(dt) {
+                const clampedDt = Math.min(dt, 0.1);
+                updatePlayer(clampedDt);
+                updateDrops(clampedDt);
+                updateParticles(clampedDt);
+                updateScreenShake(clampedDt);
+                gameTime += clampedDt;
+            }
+
+            // 渲染函数
+            function drawStarBackground(time) {
+                const gradient = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
+                gradient.addColorStop(0, '#05051a');
+                gradient.addColorStop(0.35, '#080a2e');
+                gradient.addColorStop(0.7, '#0a0c35');
+                gradient.addColorStop(1, '#04061a');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+                for (const star of stars) {
+                    const twinkle = Math.sin(time * star.twinkleSpeed + star.twinkleOffset) * 0.5 + 0.5;
+                    const alpha = star.baseAlpha * (0.55 + twinkle * 0.45);
+                    if (alpha < 0.08) continue;
+
+                    ctx.save();
+                    if (star.hue > 0) {
+                        ctx.fillStyle = `hsla(${star.hue}, 60%, 80%, ${alpha})`;
+                    } else {
+                        ctx.fillStyle = `rgba(220,230,255,${alpha})`;
+                    }
+                    ctx.shadowColor = star.radius > 1.5 ? `rgba(180,200,255,${alpha * 0.7})` : 'transparent';
+                    ctx.shadowBlur = star.radius > 1.5 ? star.radius * 4 : 0;
+                    ctx.beginPath();
+                    ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+
+                for (const bs of brightStars) {
+                    const pulse = Math.sin(time * bs.pulseSpeed + bs.pulseOffset) * 0.5 + 0.5;
+                    const alpha = 0.5 + pulse * 0.5;
+                    const size = bs.radius * (1 + pulse * 0.6);
+
+                    ctx.save();
+                    ctx.globalAlpha = alpha;
+                    const glow = ctx.createRadialGradient(bs.x, bs.y, 0, bs.x, bs.y, size * 5);
+                    glow.addColorStop(0, 'rgba(220,240,255,0.9)');
+                    glow.addColorStop(0.25, 'rgba(180,210,255,0.5)');
+                    glow.addColorStop(0.6, 'rgba(100,140,220,0.1)');
+                    glow.addColorStop(1, 'rgba(0,0,0,0)');
+                    ctx.fillStyle = glow;
+                    ctx.beginPath();
+                    ctx.arc(bs.x, bs.y, size * 5, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.shadowColor = 'rgba(200,220,255,0.9)';
+                    ctx.shadowBlur = size * 3;
+                    ctx.beginPath();
+                    ctx.arc(bs.x, bs.y, size * 0.6, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+
+            function drawPlayer(time) {
+                ctx.save();
+
+                let shakeOffsetX = 0;
+                let shakeOffsetY = 0;
+                if (screenShake > 0) {
+                    shakeOffsetX = (Math.random() - 0.5) * screenShake * 2;
+                    shakeOffsetY = (Math.random() - 0.5) * screenShake * 2;
+                }
+                if (player.shakeAmount > 0 && gameState === STATE.GAMEOVER) {
+                    shakeOffsetX += (Math.random() - 0.5) * player.shakeAmount * 2;
+                    shakeOffsetY += (Math.random() - 0.5) * player.shakeAmount * 2;
+                }
+
+                const cx = player.x + player.width / 2 + shakeOffsetX;
+                const cy = player.y + player.height / 2 + shakeOffsetY;
+                const scaledW = player.width * player.scale;
+                const scaledH = player.height * player.scale;
+                const sx = cx - scaledW / 2;
+                const sy = cy - scaledH / 2;
+
+                if (gameState === STATE.PLAYING && player.history.length >= 2) {
+                    for (let i = 0; i < player.history.length - 1; i++) {
+                        const hist = player.history[i];
+                        const trailAlpha = (i + 1) / player.history.length * 0.25;
+                        const trailSize = 0.7 + (i / player.history.length) * 0.3;
+                        const tw = scaledW * trailSize;
+                        const th = scaledH * trailSize;
+
+                        ctx.save();
+                        ctx.globalAlpha = trailAlpha;
+                        ctx.fillStyle = player.glowColor;
+                        ctx.shadowColor = player.glowColor;
+                        ctx.shadowBlur = tw * 0.6;
+                        ctx.beginPath();
+                        ctx.roundRect(hist.x - tw / 2, hist.y - th / 2, tw, th, 8 * trailSize);
+                        ctx.fill();
+                        ctx.restore();
+                    }
+                }
+
+                const glowGradient = ctx.createRadialGradient(cx, cy, scaledW * 0.3, cx, cy, scaledW * 1.2);
+                glowGradient.addColorStop(0, 'rgba(255,230,140,0.55)');
+                glowGradient.addColorStop(0.5, 'rgba(255,200,80,0.2)');
+                glowGradient.addColorStop(1, 'rgba(255,150,30,0)');
+                ctx.fillStyle = glowGradient;
+                ctx.beginPath();
+                ctx.arc(cx, cy, scaledW * 1.2, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = player.color;
+                ctx.shadowColor = player.glowColor;
+                ctx.shadowBlur = 20;
+                ctx.beginPath();
+                ctx.roundRect(sx, sy, scaledW, scaledH, 10);
+                ctx.fill();
+
+                ctx.shadowBlur = 0;
+                const innerGradient = ctx.createLinearGradient(sx, sy, sx, sy + scaledH);
+                innerGradient.addColorStop(0, 'rgba(255,255,255,0.35)');
+                innerGradient.addColorStop(0.4, 'rgba(255,255,255,0.05)');
+                innerGradient.addColorStop(1, 'rgba(0,0,0,0.15)');
+                ctx.fillStyle = innerGradient;
+                ctx.beginPath();
+                ctx.roundRect(sx + 3, sy + 3, scaledW - 6, scaledH - 6, 7);
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            function drawDrop(drop, time) {
+                ctx.save();
+                const cx = drop.x + drop.width / 2;
+                const cy = drop.y + drop.height / 2;
+
+                if (drop.hasGlow) {
+                    ctx.fillStyle = drop.color + '80';
+                    ctx.shadowColor = drop.color;
+                    ctx.shadowBlur = 14;
+                } else {
+                    ctx.shadowColor = drop.color;
+                    ctx.shadowBlur = 6;
+                }
+
+                ctx.fillStyle = drop.color;
+                ctx.translate(cx, cy);
+                ctx.rotate(drop.rotation);
+
+                switch (drop.shape) {
+                    case 'circle':
+                        ctx.beginPath();
+                        ctx.arc(0, 0, drop.width / 2, 0, Math.PI * 2);
+                        ctx.fill();
+                        break;
+                    case 'diamond':
+                        ctx.beginPath();
+                        ctx.moveTo(0, -drop.height / 2);
+                        ctx.lineTo(drop.width / 2, 0);
+                        ctx.lineTo(0, drop.height / 2);
+                        ctx.lineTo(-drop.width / 2, 0);
+                        ctx.closePath();
+                        ctx.fill();
+                        break;
+                    case 'rect_round':
+                        ctx.beginPath();
+                        ctx.roundRect(-drop.width / 2, -drop.height / 2, drop.width, drop.height, 6);
+                        ctx.fill();
+                        break;
+                    case 'rect':
+                    default:
+                        ctx.fillRect(-drop.width / 2, -drop.height / 2, drop.width, drop.height);
+                        break;
+                }
+
+                ctx.restore();
+            }
+
+            function drawParticles() {
+                for (const p of particles) {
+                    const alpha = Math.max(0, p.life / p.maxLife);
+                    const size = p.size * alpha;
+                    ctx.save();
+                    ctx.globalAlpha = alpha;
+                    ctx.fillStyle = p.color;
+                    ctx.shadowColor = p.color;
+                    ctx.shadowBlur = size * 2;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+
+            function drawUI(time) {
+                ctx.save();
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = 'bold 28px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                ctx.textAlign = 'center';
+                ctx.shadowColor = 'rgba(180,210,255,0.7)';
+                ctx.shadowBlur = 10;
+                ctx.fillText(score.toString(), GAME_WIDTH / 2, 50);
+                ctx.shadowBlur = 0;
+
+                ctx.fillStyle = 'rgba(180,200,240,0.7)';
+                ctx.font = '12px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                ctx.fillText('得分', GAME_WIDTH / 2, 30);
+
+                if (bestScore > 0) {
+                    ctx.fillStyle = 'rgba(160,180,220,0.5)';
+                    ctx.font = '11px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                    ctx.fillText(`最佳: ${bestScore}`, GAME_WIDTH / 2, 68);
+                }
+
+                if (comboCount >= 3 && gameState === STATE.PLAYING) {
+                    const comboAlpha = Math.min(1, comboTimer / 0.5);
+                    ctx.fillStyle = `rgba(255,220,100,${comboAlpha})`;
+                    ctx.font = 'bold 16px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                    ctx.fillText(`🔥 ${comboCount} 连击!`, GAME_WIDTH / 2, 88);
+                }
+
+                ctx.restore();
+
+                if (gameState === STATE.GAMEOVER) {
+                    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+                    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+                    ctx.save();
+                    ctx.textAlign = 'center';
+                    ctx.fillStyle = '#FF5252';
+                    ctx.font = 'bold 42px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                    ctx.shadowColor = 'rgba(255,60,60,0.8)';
+                    ctx.shadowBlur = 25;
+                    ctx.fillText('游戏结束', GAME_WIDTH / 2, GAME_HEIGHT / 2 - 50);
+                    ctx.shadowBlur = 0;
+
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.font = 'bold 60px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                    ctx.shadowColor = 'rgba(255,220,100,0.6)';
+                    ctx.shadowBlur = 15;
+                    ctx.fillText(score.toString(), GAME_WIDTH / 2, GAME_HEIGHT / 2 + 25);
+                    ctx.shadowBlur = 0;
+
+                    ctx.fillStyle = 'rgba(200,210,240,0.7)';
+                    ctx.font = '14px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                    ctx.fillText('最终得分', GAME_WIDTH / 2, GAME_HEIGHT / 2 - 10);
+
+                    if (bestScore > 0 && bestScore >= score) {
+                        ctx.fillStyle = 'rgba(255,215,100,0.8)';
+                        ctx.font = 'bold 15px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                        ctx.fillText(`🏆 历史最佳: ${bestScore}`, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 55);
+                    }
+                    if (bestScore === score && score > 0) {
+                        ctx.fillStyle = 'rgba(255,235,150,0.9)';
+                        ctx.font = 'bold 15px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                        ctx.fillText('🎉 新纪录!', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 55);
+                    }
+
+                    const blinkAlpha = Math.sin(time * 3.5) * 0.5 + 0.5;
+                    ctx.fillStyle = `rgba(200,220,255,${0.55 + blinkAlpha * 0.45})`;
+                    ctx.font = '15px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                    const isMobile = window.innerWidth < 600;
+                    const restartHint = isMobile ? '👆 点击画面重新开始' : '按 空格键 或 点击画面 重新开始';
+                    ctx.fillText(restartHint, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 90);
+
+                    ctx.restore();
+                }
+
+                if (gameState === STATE.IDLE) {
+                    const blinkAlpha = Math.sin(time * 2.5) * 0.5 + 0.5;
+                    ctx.save();
+                    ctx.textAlign = 'center';
+                    ctx.fillStyle = `rgba(200,220,255,${0.5 + blinkAlpha * 0.5})`;
+                    ctx.font = 'bold 18px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                    const isMobile = window.innerWidth < 600;
+                    const idleHint = isMobile ? '👆 滑动屏幕开始游戏' : '按 ← → 方向键 或点击画面开始';
+                    ctx.fillText(idleHint, GAME_WIDTH / 2, GAME_HEIGHT / 2);
+                    ctx.fillStyle = `rgba(180,200,230,${0.35 + blinkAlpha * 0.35})`;
+                    ctx.font = '13px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+                    ctx.fillText('躲避所有从天而降的发光体!', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 30);
+                    ctx.restore();
+                }
+            }
+
+            function render(time) {
+                ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+                let shakeOX = 0;
+                let shakeOY = 0;
+                if (screenShake > 0) {
+                    shakeOX = (Math.random() - 0.5) * screenShake * 1.5;
+                    shakeOY = (Math.random() - 0.5) * screenShake * 1.5;
+                }
+
+                ctx.save();
+                ctx.translate(shakeOX, shakeOY);
+
+                drawStarBackground(time);
+
+                for (const drop of drops) {
+                    drawDrop(drop, time);
+                }
+
+                drawParticles();
+                drawPlayer(time);
+
+                ctx.restore();
+                drawUI(time);
+            }
+
+            // 游戏循环
+            let lastTimestamp = null;
+
+            function gameLoop(timestamp) {
+                if (lastTimestamp === null) {
+                    lastTimestamp = timestamp;
+                    requestAnimationFrame(gameLoop);
+                    render(timestamp / 1000);
+                    return;
+                }
+
+                const dt = (timestamp - lastTimestamp) / 1000;
+                lastTimestamp = timestamp;
+
+                if (gameState === STATE.PLAYING || gameState === STATE.GAMEOVER) {
+                    update(dt);
+                }
+
+                if (gameState === STATE.IDLE && particles.length > 0) {
+                    updateParticles(dt);
+                    updateScreenShake(dt);
+                }
+
+                render(timestamp / 1000);
+                requestAnimationFrame(gameLoop);
+            }
+
+            function init() {
+                resetPlayer();
+                drops.length = 0;
+                particles.length = 0;
+                score = 0;
+                gameTime = 0;
+                gameState = STATE.IDLE;
+                dropTimer = 0;
+                dropInterval = getDropInterval();
+                globalDropSpeedMultiplier = 1;
+                screenShake = 0;
+                comboCount = 0;
+                comboTimer = 0;
+                player.shakeAmount = 0;
+                player.scale = 1;
+                player.targetX = null;
+                touchActive = false;
+                bestScore = parseInt(localStorage.getItem('starGuardianBest') || '0', 10);
+                lastTimestamp = null;
+            }
+
+            init();
+            requestAnimationFrame(gameLoop);
+
+            window.addEventListener('resize', () => {
+                resizeCanvas();
+            });
+
+            document.addEventListener('touchmove', function(e) {
+                if (e.target.closest('canvas')) {
+                    e.preventDefault();
+                }
+            }, { passive: false });
+
+            console.log('✨ 星空守护者 - 准备就绪 (已修复版本)');
+            console.log('   🎮 桌面端: 使用 ← → 方向键 或 A/D 键移动');
+            console.log('   📱 移动端: 在画面上滑动手指移动');
+            console.log('   🔄 按空格键或点击画面重新开始');
+        })();
+    </script>
+</body>
+</html>
